@@ -269,12 +269,12 @@ function createNumbersOnFaces(icosahedron, radius) {
         const decalData = decals.find(d => d.value === result);
         
         if (decalData) {
-            // Vector de la cámara a la cara (negativo porque queremos que la cara mire a la cámara)
+            // Vector que apunta desde el centro del dado hacia la cara
             const facing = new THREE.Vector3(0, 0, 1);
-            const targetPosition = decalData.position.clone().negate().normalize();
-            
+            const faceNormal = decalData.position.clone().normalize();
+
             // Calcular la rotación que orienta la cara hacia la cámara
-            const quaternion = new THREE.Quaternion().setFromUnitVectors(targetPosition, facing);
+            const quaternion = new THREE.Quaternion().setFromUnitVectors(faceNormal, facing);
             const euler = new THREE.Euler().setFromQuaternion(quaternion);
             
             // Guardar la rotación precisa para mostrar esta cara
