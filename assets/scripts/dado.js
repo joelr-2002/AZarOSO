@@ -1,31 +1,41 @@
+// Variables para Three.js
 let scene, camera, renderer;
 let cubeDice, icoDice;
 let currentDice;
-let isRolling = false;
-const rotationSpeed = 0.1;
-let targetRotation = { x: 0, y: 0, z: 0 };
-let audio_roll = new Audio('../../assets/sounds/diceroll.mp3');
-let currentDiceType = 'd6';
 let numbersGroup;
+let currentDiceType = 'd6';
+
+// Variables para Cannon.js
+let world, diceBody, floorBody;
+
+// Estado de la aplicación
+let isDragging = false;
+let isFalling = false;
+let hasResult = false;
+let mouseX = 0, mouseY = 0;
+let dragConstraint = null;
+
+// Audio
+let audio_roll = new Audio('../../assets/sounds/diceroll.mp3');
+let audio_drop = new Audio('../../assets/sounds/coindrop.mp3');
 
 // Configuraciones para el d6
 const d6FaceConfigs = {
-    1: { rotation: { x: 0, y: 0, z: 0 } },             // Frente
-    6: { rotation: { x: Math.PI, y: 0, z: 0 } },       // Atrás
-    2: { rotation: { x: Math.PI/2, y: 0, z: 0 } },     // Arriba
-    5: { rotation: { x: -Math.PI/2, y: 0, z: 0 } },    // Abajo
-    3: { rotation: { x: 0, y: -Math.PI/2, z: 0 } },    // Derecha
-    4: { rotation: { x: 0, y: Math.PI/2, z: 0 } }      // Izquierda
+    1: { rotation: { x: 0, y: 0, z: 0 }, normal: new THREE.Vector3(0, 0, 1) },
+    6: { rotation: { x: Math.PI, y: 0, z: 0 }, normal: new THREE.Vector3(0, 0, -1) },
+    2: { rotation: { x: Math.PI/2, y: 0, z: 0 }, normal: new THREE.Vector3(0, 1, 0) },
+    5: { rotation: { x: -Math.PI/2, y: 0, z: 0 }, normal: new THREE.Vector3(0, -1, 0) },
+    3: { rotation: { x: 0, y: -Math.PI/2, z: 0 }, normal: new THREE.Vector3(1, 0, 0) },
+    4: { rotation: { x: 0, y: Math.PI/2, z: 0 }, normal: new THREE.Vector3(-1, 0, 0) }
 };
 
-// Para el d20, usaremos posiciones estables para cada número
+// Para el d20
 const d20FaceConfigs = [];
-// Inicializamos con rotaciones aleatorias para cada número
-// Estas rotaciones serán reemplazadas por rotaciones precisas durante la creación del dado
 for (let i = 1; i <= 20; i++) {
     d20FaceConfigs.push({
         rotation: { x: 0, y: 0, z: 0 },
-        position: null  // Se llenará durante la creación del dado
+        position: null,
+        normal: null
     });
 }
 
@@ -36,34 +46,106 @@ function init() {
     renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(400, 400);
     renderer.setClearColor(0x1a1a1a);
+    renderer.shadowMap.enabled = true;
     document.getElementById('diceContainer').appendChild(renderer.domElement);
 
     createCubeDice();
     createIcosahedronDice();
-    
+
     // Inicialmente mostramos el d6
     updateDiceVisibility();
 
-    camera.position.z = 5;
+    // Posicionar cámara
+    camera.position.set(4, 6, 4);
+    camera.lookAt(0, 0, 0);
 
-    // Añadir luz ambiental
+    // Añadir luces
     const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
     scene.add(ambientLight);
-    
-    // Añadir luz direccional para mejor visualización de las caras
+
     const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
-    directionalLight.position.set(1, 1, 2);
+    directionalLight.position.set(5, 10, 5);
+    directionalLight.castShadow = true;
     scene.add(directionalLight);
 
-    animate();
-    
-    // Evento para cambiar entre dados
-    document.querySelectorAll('input[name="diceType"]').forEach(radio => {
-        radio.addEventListener('change', function() {
-            currentDiceType = this.value;
-            updateDiceVisibility();
-        });
+    // Crear suelo visual
+    const floorGeometry = new THREE.PlaneGeometry(20, 20);
+    const floorMaterial = new THREE.MeshPhongMaterial({
+        color: 0x333333,
+        side: THREE.DoubleSide
     });
+    const floor = new THREE.Mesh(floorGeometry, floorMaterial);
+    floor.rotation.x = Math.PI / 2;
+    floor.position.y = -2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    // Inicializar física
+    initCannon();
+
+    // Setup event listeners
+    setupEventListeners();
+
+    animate();
+}
+
+function initCannon() {
+    // Crear mundo físico
+    world = new CANNON.World();
+    world.gravity.set(0, -20, 0);
+    world.broadphase = new CANNON.NaiveBroadphase();
+    world.solver.iterations = 10;
+
+    // Crear cuerpo para el suelo
+    const floorShape = new CANNON.Plane();
+    floorBody = new CANNON.Body({
+        mass: 0,
+        material: new CANNON.Material('floorMaterial')
+    });
+    floorBody.addShape(floorShape);
+    floorBody.quaternion.setFromAxisAngle(new CANNON.Vec3(1, 0, 0), -Math.PI / 2);
+    floorBody.position.set(0, -2, 0);
+    world.addBody(floorBody);
+
+    // Crear cuerpo para el dado
+    createDiceBody();
+}
+
+function createDiceBody() {
+    // Remover cuerpo anterior si existe
+    if (diceBody) {
+        world.removeBody(diceBody);
+    }
+
+    let diceShape;
+    if (currentDiceType === 'd6') {
+        diceShape = new CANNON.Box(new CANNON.Vec3(1, 1, 1));
+    } else {
+        // Para el d20, usamos una esfera por simplicidad
+        diceShape = new CANNON.Sphere(1.5);
+    }
+
+    diceBody = new CANNON.Body({
+        mass: 1,
+        material: new CANNON.Material('diceMaterial')
+    });
+    diceBody.addShape(diceShape);
+    diceBody.position.set(0, 2, 0);
+    diceBody.linearDamping = 0.3;
+    diceBody.angularDamping = 0.3;
+
+    world.addBody(diceBody);
+
+    // Configurar contacto entre dado y suelo
+    const contactMaterial = new CANNON.ContactMaterial(
+        diceBody.material,
+        floorBody.material,
+        {
+            friction: 0.4,
+            restitution: 0.3
+        }
+    );
+    world.addContactMaterial(contactMaterial);
 }
 
 function updateDiceVisibility() {
@@ -78,34 +160,32 @@ function updateDiceVisibility() {
         if (numbersGroup) numbersGroup.visible = true;
         currentDice = icoDice;
     }
+
+    // Recrear el cuerpo físico cuando cambia el tipo de dado
+    createDiceBody();
+    resetDice();
 }
 
 function createCubeDice() {
-    // Crear geometría del dado cúbico (d6)
     const geometry = new THREE.BoxGeometry(2, 2, 2);
     const materials = [];
 
-    // Crear texturas para cada cara
-    // El orden de las caras en BoxGeometry es: right, left, top, bottom, front, back
-    // Reordenamos las texturas para que coincidan con la geometría
-    const faceOrder = [3, 4, 2, 5, 1, 6]; // Orden correcto para las caras
-    
+    const faceOrder = [3, 4, 2, 5, 1, 6];
+
     for (let i = 0; i < 6; i++) {
         const canvas = document.createElement('canvas');
         canvas.width = 128;
         canvas.height = 128;
         const context = canvas.getContext('2d');
 
-        // Fondo blanco
         context.fillStyle = '#ffffff';
         context.fillRect(0, 0, 128, 128);
 
-        // Dibujar puntos
         context.fillStyle = '#000000';
         drawDiceFace(context, faceOrder[i]);
 
         const texture = new THREE.CanvasTexture(canvas);
-        materials.push(new THREE.MeshStandardMaterial({ 
+        materials.push(new THREE.MeshStandardMaterial({
             map: texture,
             roughness: 0.2,
             metalness: 0.1
@@ -113,38 +193,34 @@ function createCubeDice() {
     }
 
     cubeDice = new THREE.Mesh(geometry, materials);
+    cubeDice.castShadow = true;
     scene.add(cubeDice);
 }
 
 function createIcosahedronDice() {
-    // Crear geometría de icosaedro (d20)
     const radius = 1.5;
     const geometry = new THREE.IcosahedronGeometry(radius);
-    
-    // Material para el d20 con un color base
-    const material = new THREE.MeshStandardMaterial({ 
+
+    const material = new THREE.MeshStandardMaterial({
         color: 0x2196F3,
         roughness: 0.2,
         metalness: 0.3
     });
-    
+
     icoDice = new THREE.Mesh(geometry, material);
+    icoDice.castShadow = true;
     scene.add(icoDice);
-    
-    // Añadir los números al d20
+
     createNumbersOnFaces(icoDice, radius);
 }
 
 function createNumbersOnFaces(icosahedron, radius) {
-    // Crear un grupo para contener todos los números
     numbersGroup = new THREE.Group();
     scene.add(numbersGroup);
-    
-    // Obtener los centros y normales de las caras del icosahedro
+
     const positions = icosahedron.geometry.attributes.position;
     const faces = [];
-    
-    // Crear las caras del icosahedro
+
     for (let i = 0; i < positions.count; i += 3) {
         const face = [];
         for (let j = 0; j < 3; j++) {
@@ -154,8 +230,7 @@ function createNumbersOnFaces(icosahedron, radius) {
         }
         faces.push(face);
     }
-    
-    // Calcular los centros de las caras
+
     const faceCenters = [];
     for (const face of faces) {
         const center = new THREE.Vector3();
@@ -163,9 +238,8 @@ function createNumbersOnFaces(icosahedron, radius) {
             center.add(vertex);
         }
         center.divideScalar(3);
-        center.normalize().multiplyScalar(radius); // Poner en la superficie
-        
-        // Verificar si este centro ya está en nuestra lista
+        center.normalize().multiplyScalar(radius);
+
         let isUnique = true;
         for (const existingCenter of faceCenters) {
             if (existingCenter.distanceTo(center) < 0.1) {
@@ -173,23 +247,22 @@ function createNumbersOnFaces(icosahedron, radius) {
                 break;
             }
         }
-        
+
         if (isUnique && faceCenters.length < 20) {
             faceCenters.push(center);
         }
     }
-    
-    // Si no tenemos 20 caras, generar posiciones adicionales uniformemente
+
     while (faceCenters.length < 20) {
         const phi = Math.acos(-1 + 2 * Math.random());
         const theta = 2 * Math.PI * Math.random();
-        
+
         const x = Math.sin(phi) * Math.cos(theta);
         const y = Math.sin(phi) * Math.sin(theta);
         const z = Math.cos(phi);
-        
+
         const pos = new THREE.Vector3(x, y, z).multiplyScalar(radius);
-        
+
         let isUnique = true;
         for (const existingPos of faceCenters) {
             if (existingPos.distanceTo(pos) < 0.1) {
@@ -197,33 +270,28 @@ function createNumbersOnFaces(icosahedron, radius) {
                 break;
             }
         }
-        
+
         if (isUnique) {
             faceCenters.push(pos);
         }
     }
-    
-    // Array para almacenar los decals y sus valores
+
     const decals = [];
-    
-    // Crear decals (calcomanías) para los números en las caras
+
     for (let i = 0; i < 20; i++) {
         const faceCenter = faceCenters[i];
-        
-        // Crear un canvas para el número
+
         const canvas = document.createElement('canvas');
         canvas.width = 64;
         canvas.height = 64;
         const context = canvas.getContext('2d');
-        
-        // Dibujar el número
+
         context.fillStyle = 'white';
         context.font = 'bold 40px Arial';
         context.textAlign = 'center';
         context.textBaseline = 'middle';
         context.fillText((i + 1).toString(), 32, 32);
-        
-        // Crear textura y material para el decal
+
         const texture = new THREE.CanvasTexture(canvas);
         const decalMaterial = new THREE.MeshBasicMaterial({
             map: texture,
@@ -233,61 +301,49 @@ function createNumbersOnFaces(icosahedron, radius) {
             polygonOffset: true,
             polygonOffsetFactor: -4
         });
-        
-        // Crear un plano pequeño para el número
+
         const decalGeometry = new THREE.PlaneGeometry(0.5, 0.5);
         const decal = new THREE.Mesh(decalGeometry, decalMaterial);
-        
-        // Colocar el decal en el centro de la cara
+
         decal.position.copy(faceCenter);
-        
-        // Orientar el decal para que mire hacia afuera desde el centro del dado
         decal.lookAt(faceCenter.clone().multiplyScalar(2));
-        
-        // Acercar ligeramente el decal a la superficie para evitar z-fighting
         decal.position.copy(
             faceCenter.clone().normalize().multiplyScalar(radius * 1.01)
         );
-        
-        // Almacenar el valor del número para determinar el resultado
+
         decal.userData = { value: i + 1 };
-        
-        // Añadir al grupo de números
         numbersGroup.add(decal);
-        
-        // Guardar decal para referencia
+
         decals.push({
             decal: decal,
             value: i + 1,
-            position: faceCenter.clone()
+            position: faceCenter.clone(),
+            normal: faceCenter.clone().normalize()
         });
     }
-    
-    // Calcular rotaciones para cada resultado del d20
+
+    // Calcular configuraciones para cada número del d20
     for (let i = 0; i < 20; i++) {
         const result = i + 1;
         const decalData = decals.find(d => d.value === result);
-        
+
         if (decalData) {
-            // Vector que apunta desde el centro del dado hacia la cara
             const facing = new THREE.Vector3(0, 0, 1);
             const faceNormal = decalData.position.clone().normalize();
 
-            // Calcular la rotación que orienta la cara hacia la cámara
             const quaternion = new THREE.Quaternion().setFromUnitVectors(faceNormal, facing);
             const euler = new THREE.Euler().setFromQuaternion(quaternion);
-            
-            // Guardar la rotación precisa para mostrar esta cara
+
             d20FaceConfigs[result - 1].rotation = {
                 x: euler.x,
                 y: euler.y,
                 z: euler.z
             };
             d20FaceConfigs[result - 1].position = decalData.position.clone();
+            d20FaceConfigs[result - 1].normal = decalData.normal.clone();
         }
     }
-    
-    // Inicialmente oculto dependiendo del tipo de dado seleccionado
+
     numbersGroup.visible = (currentDiceType === 'd20');
 }
 
@@ -309,88 +365,280 @@ function drawDiceFace(context, number) {
     context.fill();
 }
 
-function animate() {
-    requestAnimationFrame(animate);
+function setupEventListeners() {
+    const container = renderer.domElement;
 
-    if (isRolling) {
-        // Rotar dados durante el lanzamiento
-        cubeDice.rotation.x += rotationSpeed;
-        cubeDice.rotation.y += rotationSpeed;
-        cubeDice.rotation.z += rotationSpeed;
-        
-        icoDice.rotation.x += rotationSpeed;
-        icoDice.rotation.y += rotationSpeed;
-        icoDice.rotation.z += rotationSpeed;
-        
-        // Rotar también el grupo de números
-        if (numbersGroup) {
-            numbersGroup.rotation.copy(icoDice.rotation);
-        }
-    } else {
-        // Suavizar la rotación hacia el objetivo
-        cubeDice.rotation.x += (targetRotation.x - cubeDice.rotation.x) * 0.1;
-        cubeDice.rotation.y += (targetRotation.y - cubeDice.rotation.y) * 0.1;
-        cubeDice.rotation.z += (targetRotation.z - cubeDice.rotation.z) * 0.1;
-        
-        icoDice.rotation.x += (targetRotation.x - icoDice.rotation.x) * 0.1;
-        icoDice.rotation.y += (targetRotation.y - icoDice.rotation.y) * 0.1;
-        icoDice.rotation.z += (targetRotation.z - icoDice.rotation.z) * 0.1;
-        
-        // Aplicar la misma rotación al grupo de números
-        if (numbersGroup) {
-            numbersGroup.rotation.copy(icoDice.rotation);
-        }
-    }
+    // Mouse events
+    container.addEventListener('mousedown', onMouseDown);
+    container.addEventListener('mousemove', onMouseMove);
+    container.addEventListener('mouseup', onMouseUp);
+    container.addEventListener('mouseleave', onMouseUp);
 
-    renderer.render(scene, camera);
+    // Touch events
+    container.addEventListener('touchstart', onTouchStart);
+    container.addEventListener('touchmove', onTouchMove);
+    container.addEventListener('touchend', onTouchEnd);
+
+    // Evento para cambiar entre dados
+    document.querySelectorAll('input[name="diceType"]').forEach(radio => {
+        radio.addEventListener('change', function() {
+            currentDiceType = this.value;
+            updateDiceVisibility();
+        });
+    });
+
+    // Botón de lanzar dado
+    document.getElementById('rollButton').addEventListener('click', rollDice);
 }
 
-function rollDice() {
-    if (isRolling) return;
+function onMouseDown(event) {
+    event.preventDefault();
+    const rect = renderer.domElement.getBoundingClientRect();
+    mouseX = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    mouseY = -((event.clientY - rect.top) / rect.height) * 2 + 1;
 
-    isRolling = true;
-    let result;
-    
-    // El resultado depende del tipo de dado
-    if (currentDiceType === 'd6') {
-        result = Math.floor(Math.random() * 6) + 1;
-    } else {
-        result = Math.floor(Math.random() * 20) + 1;
-    }
-    
-    // Limpiar el resultado anterior
+    isDragging = true;
+    hasResult = false;
     document.getElementById('resultDisplay').textContent = '';
-    
-    const rollDuration = 700; // 0.7 segundo
+}
 
+function onMouseMove(event) {
+    if (!isDragging) return;
+
+    const rect = renderer.domElement.getBoundingClientRect();
+    mouseX = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    mouseY = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+    // Mover el dado con el mouse
+    const distance = 5;
+    const targetX = mouseX * distance;
+    const targetY = mouseY * distance;
+
+    diceBody.position.x = targetX;
+    diceBody.position.y = targetY + 2;
+    diceBody.position.z = 0;
+
+    // Resetear velocidades mientras arrastra
+    diceBody.velocity.set(0, 0, 0);
+    diceBody.angularVelocity.set(0, 0, 0);
+}
+
+function onMouseUp(event) {
+    if (!isDragging) return;
+
+    isDragging = false;
+    isFalling = true;
+
+    // Aplicar un pequeño impulso angular aleatorio al soltar
+    const randomSpin = 5;
+    diceBody.angularVelocity.set(
+        (Math.random() - 0.5) * randomSpin,
+        (Math.random() - 0.5) * randomSpin,
+        (Math.random() - 0.5) * randomSpin
+    );
+
+    // Reproducir sonido de lanzamiento
     try {
         audio_roll.play().catch(e => console.log('Error al reproducir sonido:', e));
     } catch (e) {
         console.log('Error al reproducir sonido:', e);
     }
 
-    setTimeout(() => {
-        isRolling = false;
-        
-        // Configurar la rotación objetivo según el tipo de dado
-        if (currentDiceType === 'd6') {
-            targetRotation = d6FaceConfigs[result].rotation;
-        } else {
-            // Obtener la rotación precisa para el resultado del d20
-            targetRotation = d20FaceConfigs[result - 1].rotation;
+    // Esperar a que se detenga para determinar resultado
+    setTimeout(checkResult, 500);
+}
+
+function onTouchStart(event) {
+    event.preventDefault();
+    if (event.touches.length > 0) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        mouseX = ((event.touches[0].clientX - rect.left) / rect.width) * 2 - 1;
+        mouseY = -((event.touches[0].clientY - rect.top) / rect.height) * 2 + 1;
+
+        isDragging = true;
+        hasResult = false;
+        document.getElementById('resultDisplay').textContent = '';
+    }
+}
+
+function onTouchMove(event) {
+    if (!isDragging || event.touches.length === 0) return;
+
+    const rect = renderer.domElement.getBoundingClientRect();
+    mouseX = ((event.touches[0].clientX - rect.left) / rect.width) * 2 - 1;
+    mouseY = -((event.touches[0].clientY - rect.top) / rect.height) * 2 + 1;
+
+    const distance = 5;
+    const targetX = mouseX * distance;
+    const targetY = mouseY * distance;
+
+    diceBody.position.x = targetX;
+    diceBody.position.y = targetY + 2;
+    diceBody.position.z = 0;
+
+    diceBody.velocity.set(0, 0, 0);
+    diceBody.angularVelocity.set(0, 0, 0);
+}
+
+function onTouchEnd(event) {
+    onMouseUp(event);
+}
+
+function checkResult() {
+    const velocityThreshold = 0.1;
+    const angularThreshold = 0.1;
+
+    if (
+        Math.abs(diceBody.velocity.x) > velocityThreshold ||
+        Math.abs(diceBody.velocity.y) > velocityThreshold ||
+        Math.abs(diceBody.velocity.z) > velocityThreshold ||
+        Math.abs(diceBody.angularVelocity.x) > angularThreshold ||
+        Math.abs(diceBody.angularVelocity.y) > angularThreshold ||
+        Math.abs(diceBody.angularVelocity.z) > angularThreshold
+    ) {
+        setTimeout(checkResult, 300);
+        return;
+    }
+
+    if (diceBody.position.y < -0.5 && !hasResult) {
+        isFalling = false;
+        hasResult = true;
+
+        // Determinar resultado
+        const result = getDiceResult();
+
+        // Reproducir sonido de caída
+        try {
+            audio_drop.play().catch(e => console.log('Error al reproducir sonido:', e));
+        } catch (e) {
+            console.log('Error al reproducir sonido:', e);
         }
-        
+
         // Mostrar resultado
         document.getElementById('resultDisplay').textContent = `Resultado: ${result}`;
         M.toast({html: `¡Resultado: ${result}!`, classes: 'rounded'});
-    }, rollDuration);
+    } else if (!hasResult) {
+        setTimeout(checkResult, 300);
+    }
+}
+
+function getDiceResult() {
+    if (currentDiceType === 'd6') {
+        // Para d6, determinar qué cara está hacia arriba
+        const upVector = new THREE.Vector3(0, 1, 0);
+        let closestFace = 1;
+        let maxDot = -Infinity;
+
+        for (let face = 1; face <= 6; face++) {
+            const faceNormal = d6FaceConfigs[face].normal.clone();
+            const quaternion = new THREE.Quaternion();
+            quaternion.copy(diceBody.quaternion);
+            faceNormal.applyQuaternion(quaternion);
+
+            const dot = faceNormal.dot(upVector);
+            if (dot > maxDot) {
+                maxDot = dot;
+                closestFace = face;
+            }
+        }
+
+        return closestFace;
+    } else {
+        // Para d20, determinar qué cara está hacia arriba
+        const upVector = new THREE.Vector3(0, 1, 0);
+        let closestFace = 1;
+        let maxDot = -Infinity;
+
+        for (let i = 0; i < 20; i++) {
+            if (!d20FaceConfigs[i].normal) continue;
+
+            const faceNormal = d20FaceConfigs[i].normal.clone();
+            const quaternion = new THREE.Quaternion();
+            quaternion.copy(diceBody.quaternion);
+            faceNormal.applyQuaternion(quaternion);
+
+            const dot = faceNormal.dot(upVector);
+            if (dot > maxDot) {
+                maxDot = dot;
+                closestFace = i + 1;
+            }
+        }
+
+        return closestFace;
+    }
+}
+
+function resetDice() {
+    diceBody.position.set(0, 2, 0);
+    diceBody.velocity.set(0, 0, 0);
+    diceBody.angularVelocity.set(0, 0, 0);
+    diceBody.quaternion.set(0, 0, 0, 1);
+
+    hasResult = false;
+    isFalling = false;
+    isDragging = false;
+    document.getElementById('resultDisplay').textContent = '';
+}
+
+function rollDice() {
+    // Resetear dado a posición inicial
+    resetDice();
+
+    // Simular un lanzamiento automático
+    isFalling = true;
+
+    // Aplicar impulso hacia arriba y rotación aleatoria
+    const upForce = 15 + Math.random() * 5;
+    diceBody.applyImpulse(
+        new CANNON.Vec3(
+            Math.random() * 2 - 1,
+            upForce,
+            Math.random() * 2 - 1
+        ),
+        new CANNON.Vec3(0, 0, 0)
+    );
+
+    const randomSpin = 10;
+    diceBody.angularVelocity.set(
+        (Math.random() - 0.5) * randomSpin,
+        (Math.random() - 0.5) * randomSpin,
+        (Math.random() - 0.5) * randomSpin
+    );
+
+    // Reproducir sonido de lanzamiento
+    try {
+        audio_roll.play().catch(e => console.log('Error al reproducir sonido:', e));
+    } catch (e) {
+        console.log('Error al reproducir sonido:', e);
+    }
+
+    // Esperar a que se detenga para determinar resultado
+    setTimeout(checkResult, 500);
+}
+
+function animate() {
+    requestAnimationFrame(animate);
+
+    // Actualizar física
+    world.step(1/60);
+
+    // Actualizar posición visual desde la física
+    currentDice.position.copy(diceBody.position);
+    currentDice.quaternion.copy(diceBody.quaternion);
+
+    // Sincronizar el grupo de números con el icosaedro (d20)
+    if (numbersGroup && currentDiceType === 'd20') {
+        numbersGroup.position.copy(icoDice.position);
+        numbersGroup.quaternion.copy(icoDice.quaternion);
+    }
+
+    renderer.render(scene, camera);
 }
 
 // Inicializar
 document.addEventListener('DOMContentLoaded', function() {
     init();
-    document.getElementById('rollButton').addEventListener('click', rollDice);
-    
+
     // Inicializar Materialize
     M.AutoInit();
 });
