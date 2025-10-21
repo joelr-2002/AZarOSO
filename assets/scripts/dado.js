@@ -52,9 +52,6 @@ function init() {
     createCubeDice();
     createIcosahedronDice();
 
-    // Inicialmente mostramos el d6
-    updateDiceVisibility();
-
     // Posicionar cámara
     camera.position.set(4, 6, 4);
     camera.lookAt(0, 0, 0);
@@ -80,8 +77,11 @@ function init() {
     floor.receiveShadow = true;
     scene.add(floor);
 
-    // Inicializar física
+    // Inicializar física ANTES de updateDiceVisibility
     initCannon();
+
+    // Inicialmente mostramos el d6
+    updateDiceVisibility();
 
     // Setup event listeners
     setupEventListeners();
