@@ -1,0 +1,341 @@
+let scene, camera, renderer;
+let cubeDice, icoDice;
+let currentDice;
+let isRolling = false;
+const rotationSpeed = 0.1;
+let targetRotation = { x: 0, y: 0, z: 0 };
+let audio_roll = new Audio('../sounds/diceroll.mp3');
+let currentDiceType = 'd6';
+let numbersGroup;
+
+// Configuraciones para el d6
+const d6FaceConfigs = {
+    1: { rotation: { x: 0, y: 0, z: 0 } },
+    6: { rotation: { x: Math.PI, y: 0, z: 0 } },
+    2: { rotation: { x: Math.PI/2, y: 0, z: 0 } },
+    5: { rotation: { x: -Math.PI/2, y: 0, z: 0 } },
+    3: { rotation: { x: 0, y: -Math.PI/2, z: 0 } },
+    4: { rotation: { x: 0, y: Math.PI/2, z: 0 } }
+};
+
+// Para el d20
+const d20FaceConfigs = [];
+for (let i = 1; i <= 20; i++) {
+    d20FaceConfigs.push({
+        rotation: { x: 0, y: 0, z: 0 },
+        position: null
+    });
+}
+
+function init() {
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(75, 1, 0.1, 1000);
+    renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(400, 400);
+    renderer.setClearColor(0x1a1a1a);
+    document.getElementById('diceContainer').appendChild(renderer.domElement);
+
+    createCubeDice();
+    createIcosahedronDice();
+
+    updateDiceVisibility();
+
+    camera.position.z = 5;
+
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+    scene.add(ambientLight);
+
+    const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    directionalLight.position.set(1, 1, 2);
+    scene.add(directionalLight);
+
+    animate();
+
+    document.querySelectorAll('input[name="diceType"]').forEach(radio => {
+        radio.addEventListener('change', function() {
+            currentDiceType = this.value;
+            updateDiceVisibility();
+        });
+    });
+}
+
+function updateDiceVisibility() {
+    if (currentDiceType === 'd6') {
+        cubeDice.visible = true;
+        icoDice.visible = false;
+        if (numbersGroup) numbersGroup.visible = false;
+        currentDice = cubeDice;
+    } else {
+        cubeDice.visible = false;
+        icoDice.visible = true;
+        if (numbersGroup) numbersGroup.visible = true;
+        currentDice = icoDice;
+    }
+}
+
+function createCubeDice() {
+    const geometry = new THREE.BoxGeometry(2, 2, 2);
+    const materials = [];
+    const faceOrder = [3, 4, 2, 5, 1, 6];
+
+    for (let i = 0; i < 6; i++) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 128;
+        canvas.height = 128;
+        const context = canvas.getContext('2d');
+
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, 128, 128);
+
+        context.fillStyle = '#000000';
+        drawDiceFace(context, faceOrder[i]);
+
+        const texture = new THREE.CanvasTexture(canvas);
+        materials.push(new THREE.MeshStandardMaterial({
+            map: texture,
+            roughness: 0.2,
+            metalness: 0.1
+        }));
+    }
+
+    cubeDice = new THREE.Mesh(geometry, materials);
+    scene.add(cubeDice);
+}
+
+function createIcosahedronDice() {
+    const radius = 1.5;
+    const geometry = new THREE.IcosahedronGeometry(radius);
+
+    const material = new THREE.MeshStandardMaterial({
+        color: 0x2196F3,
+        roughness: 0.2,
+        metalness: 0.3
+    });
+
+    icoDice = new THREE.Mesh(geometry, material);
+    scene.add(icoDice);
+
+    createNumbersOnFaces(icoDice, radius);
+}
+
+function createNumbersOnFaces(icosahedron, radius) {
+    numbersGroup = new THREE.Group();
+    scene.add(numbersGroup);
+
+    const positions = icosahedron.geometry.attributes.position;
+    const faces = [];
+
+    for (let i = 0; i < positions.count; i += 3) {
+        const face = [];
+        for (let j = 0; j < 3; j++) {
+            const vertex = new THREE.Vector3();
+            vertex.fromBufferAttribute(positions, i + j);
+            face.push(vertex);
+        }
+        faces.push(face);
+    }
+
+    const faceCenters = [];
+    for (const face of faces) {
+        const center = new THREE.Vector3();
+        for (const vertex of face) {
+            center.add(vertex);
+        }
+        center.divideScalar(3);
+        center.normalize().multiplyScalar(radius);
+
+        let isUnique = true;
+        for (const existingCenter of faceCenters) {
+            if (existingCenter.distanceTo(center) < 0.1) {
+                isUnique = false;
+                break;
+            }
+        }
+
+        if (isUnique && faceCenters.length < 20) {
+            faceCenters.push(center);
+        }
+    }
+
+    while (faceCenters.length < 20) {
+        const phi = Math.acos(-1 + 2 * Math.random());
+        const theta = 2 * Math.PI * Math.random();
+
+        const x = Math.sin(phi) * Math.cos(theta);
+        const y = Math.sin(phi) * Math.sin(theta);
+        const z = Math.cos(phi);
+
+        const pos = new THREE.Vector3(x, y, z).multiplyScalar(radius);
+
+        let isUnique = true;
+        for (const existingPos of faceCenters) {
+            if (existingPos.distanceTo(pos) < 0.1) {
+                isUnique = false;
+                break;
+            }
+        }
+
+        if (isUnique) {
+            faceCenters.push(pos);
+        }
+    }
+
+    const decals = [];
+
+    for (let i = 0; i < 20; i++) {
+        const faceCenter = faceCenters[i];
+
+        const canvas = document.createElement('canvas');
+        canvas.width = 64;
+        canvas.height = 64;
+        const context = canvas.getContext('2d');
+
+        context.fillStyle = 'white';
+        context.font = 'bold 40px Arial';
+        context.textAlign = 'center';
+        context.textBaseline = 'middle';
+        context.fillText((i + 1).toString(), 32, 32);
+
+        const texture = new THREE.CanvasTexture(canvas);
+        const decalMaterial = new THREE.MeshBasicMaterial({
+            map: texture,
+            transparent: true,
+            depthTest: true,
+            depthWrite: false,
+            polygonOffset: true,
+            polygonOffsetFactor: -4
+        });
+
+        const decalGeometry = new THREE.PlaneGeometry(0.5, 0.5);
+        const decal = new THREE.Mesh(decalGeometry, decalMaterial);
+
+        decal.position.copy(faceCenter);
+        decal.lookAt(faceCenter.clone().multiplyScalar(2));
+        decal.position.copy(
+            faceCenter.clone().normalize().multiplyScalar(radius * 1.01)
+        );
+
+        decal.userData = { value: i + 1 };
+        numbersGroup.add(decal);
+
+        decals.push({
+            decal: decal,
+            value: i + 1,
+            position: faceCenter.clone()
+        });
+    }
+
+    for (let i = 0; i < 20; i++) {
+        const result = i + 1;
+        const decalData = decals.find(d => d.value === result);
+
+        if (decalData) {
+            const facing = new THREE.Vector3(0, 0, 1);
+            const faceNormal = decalData.position.clone().normalize();
+
+            const quaternion = new THREE.Quaternion().setFromUnitVectors(faceNormal, facing);
+            const euler = new THREE.Euler().setFromQuaternion(quaternion);
+
+            d20FaceConfigs[result - 1].rotation = {
+                x: euler.x,
+                y: euler.y,
+                z: euler.z
+            };
+            d20FaceConfigs[result - 1].position = decalData.position.clone();
+        }
+    }
+
+    numbersGroup.visible = (currentDiceType === 'd20');
+}
+
+function drawDiceFace(context, number) {
+    const dotPositions = {
+        1: [[64, 64]],
+        2: [[32, 32], [96, 96]],
+        3: [[32, 32], [64, 64], [96, 96]],
+        4: [[32, 32], [32, 96], [96, 32], [96, 96]],
+        5: [[32, 32], [32, 96], [64, 64], [96, 32], [96, 96]],
+        6: [[32, 32], [32, 64], [32, 96], [96, 32], [96, 64], [96, 96]]
+    };
+
+    context.beginPath();
+    dotPositions[number].forEach(pos => {
+        context.moveTo(pos[0], pos[1]);
+        context.arc(pos[0], pos[1], 10, 0, Math.PI * 2);
+    });
+    context.fill();
+}
+
+function animate() {
+    requestAnimationFrame(animate);
+
+    if (isRolling) {
+        cubeDice.rotation.x += rotationSpeed;
+        cubeDice.rotation.y += rotationSpeed;
+        cubeDice.rotation.z += rotationSpeed;
+
+        icoDice.rotation.x += rotationSpeed;
+        icoDice.rotation.y += rotationSpeed;
+        icoDice.rotation.z += rotationSpeed;
+
+        if (numbersGroup) {
+            numbersGroup.rotation.copy(icoDice.rotation);
+        }
+    } else {
+        cubeDice.rotation.x += (targetRotation.x - cubeDice.rotation.x) * 0.1;
+        cubeDice.rotation.y += (targetRotation.y - cubeDice.rotation.y) * 0.1;
+        cubeDice.rotation.z += (targetRotation.z - cubeDice.rotation.z) * 0.1;
+
+        icoDice.rotation.x += (targetRotation.x - icoDice.rotation.x) * 0.1;
+        icoDice.rotation.y += (targetRotation.y - icoDice.rotation.y) * 0.1;
+        icoDice.rotation.z += (targetRotation.z - icoDice.rotation.z) * 0.1;
+
+        if (numbersGroup) {
+            numbersGroup.rotation.copy(icoDice.rotation);
+        }
+    }
+
+    renderer.render(scene, camera);
+}
+
+function rollDice() {
+    if (isRolling) return;
+
+    isRolling = true;
+    let result;
+
+    if (currentDiceType === 'd6') {
+        result = Math.floor(Math.random() * 6) + 1;
+    } else {
+        result = Math.floor(Math.random() * 20) + 1;
+    }
+
+    document.getElementById('resultDisplay').textContent = '';
+
+    const rollDuration = 700;
+
+    try {
+        audio_roll.play().catch(e => console.log('Error al reproducir sonido:', e));
+    } catch (e) {
+        console.log('Error al reproducir sonido:', e);
+    }
+
+    setTimeout(() => {
+        isRolling = false;
+
+        if (currentDiceType === 'd6') {
+            targetRotation = d6FaceConfigs[result].rotation;
+        } else {
+            targetRotation = d20FaceConfigs[result - 1].rotation;
+        }
+
+        document.getElementById('resultDisplay').textContent = `Resultado: ${result}`;
+        M.toast({html: `Resultado: ${result}!`, classes: 'rounded'});
+    }, rollDuration);
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    init();
+    document.getElementById('rollButton').addEventListener('click', rollDice);
+    M.AutoInit();
+});

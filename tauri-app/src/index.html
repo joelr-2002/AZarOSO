@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>AZarOSO - Herramientas de Azar</title>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/materialize/1.0.0/css/materialize.min.css" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+    <link rel="stylesheet" href="./assets/styles/index.css">
+</head>
+<body>
+    <nav>
+        <div class="nav-wrapper">
+            <a href="index.html" class="brand-logo">AZarOSO</a>
+            <a href="#" data-target="mobile-nav" class="sidenav-trigger"><i class="material-icons">menu</i></a>
+
+            <ul class="right hide-on-med-and-down">
+                <li><a href="#" onclick="loadApp('ruleta')"><i class="material-icons left">rotate_right</i>Ruleta</a></li>
+                <li><a href="#" onclick="loadApp('dado')"><i class="material-icons left">casino</i>Dado</a></li>
+                <li><a href="#" onclick="loadApp('moneda')"><i class="material-icons left">monetization_on</i>Moneda</a></li>
+                <li><a href="#" onclick="loadApp('barajar')"><i class="material-icons left">style</i>Barajar</a></li>
+            </ul>
+        </div>
+    </nav>
+
+    <ul class="sidenav" id="mobile-nav">
+        <li><a href="index.html"><i class="material-icons left white-text">home</i>Inicio</a></li>
+        <li><a href="#" onclick="loadApp('ruleta')"><i class="material-icons white-text">rotate_right</i>Ruleta</a></li>
+        <li><a href="#" onclick="loadApp('dado')"><i class="material-icons white-text">casino</i>Dado</a></li>
+        <li><a href="#" onclick="loadApp('moneda')"><i class="material-icons white-text">monetization_on</i>Moneda</a></li>
+        <li><a href="#" onclick="loadApp('barajar')"><i class="material-icons white-text">style</i>Barajar</a></li>
+    </ul>
+
+    <main>
+        <iframe id="content-frame" style="display: none;"></iframe>
+        <div id="welcome-screen" class="welcome-content">
+            <h4>Bienvenido a AZarOSO</h4>
+            <p class="flow-text">Tu conjunto de herramientas para decisiones aleatorias</p>
+
+            <div class="row">
+                <div class="col s12 m6 l3">
+                    <div class="icon-block" onclick="loadApp('ruleta')">
+                        <i class="material-icons">rotate_right</i>
+                        <h5>Ruleta</h5>
+                        <p>Gira la ruleta para seleccionar entre opciones</p>
+                    </div>
+                </div>
+                <div class="col s12 m6 l3">
+                    <div class="icon-block" onclick="loadApp('dado')">
+                        <i class="material-icons">casino</i>
+                        <h5>Dado</h5>
+                        <p>Lanza un dado virtual para obtener numeros aleatorios</p>
+                    </div>
+                </div>
+                <div class="col s12 m6 l3">
+                    <div class="icon-block" onclick="loadApp('moneda')">
+                        <i class="material-icons">monetization_on</i>
+                        <h5>Moneda</h5>
+                        <p>Lanza una moneda para decisiones de cara o cruz</p>
+                    </div>
+                </div>
+                <div class="col s12 m6 l3">
+                    <div class="icon-block" onclick="loadApp('barajar')">
+                        <i class="material-icons">style</i>
+                        <h5>Barajar</h5>
+                        <p>Mezcla y selecciona elementos de una lista</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/materialize/1.0.0/js/materialize.min.js"></script>
+    <script src="./assets/scripts/index.js"></script>
+</body>
+</html>
